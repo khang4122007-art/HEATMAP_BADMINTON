@@ -84,7 +84,7 @@ def map_to_accumulator(acc, xm, ym, side):
 
 
 def annotate_video_frame(frame, corners, player_det, acc, side, show_overlay=True):
-    """Vẽ khung nửa sân người chơi, phủ nhiệt trực tiếp lên nửa sân đó trên khung video."""
+    """Chỉ vẽ khung nửa sân người chơi + khung VĐV & chấm bàn chân trên video (không phủ Heatmap lên video)."""
     if not show_overlay or corners is None:
         return frame
     vis = frame.copy()
@@ -92,18 +92,6 @@ def annotate_video_frame(frame, corners, player_det, acc, side, show_overlay=Tru
     y0, y1 = (HALF_L, COURT_L) if side == "near" else (0.0, HALF_L)
     dst_half_m = np.array([[[0, y0], [COURT_W, y0], [COURT_W, y1], [0, y1]]], dtype=np.float32)
     dst_half_px = cv2.perspectiveTransform(dst_half_m, H_inv)[0].astype(np.float32)
-
-    if float(acc.max()) > 0:
-        heat = cv2.GaussianBlur(acc, (0, 0), sigmaX=SCALE * 0.24, sigmaY=SCALE * 0.24)
-        pos = heat[heat > heat.max() * 0.01]
-        sc = max(float(np.percentile(pos, 97)) if len(pos) else float(heat.max()), 1e-6)
-        norm = np.uint8(np.power(np.clip(heat / sc, 0.0, 1.0), 0.65) * 255)
-        cmap = cv2.applyColorMap(norm, cv2.COLORMAP_JET)
-        src_canvas = np.array([meter_to_pixel(0, 0), meter_to_pixel(COURT_W, 0), meter_to_pixel(COURT_W, HALF_L), meter_to_pixel(0, HALF_L)], dtype=np.float32)
-        M_warp = cv2.getPerspectiveTransform(src_canvas, dst_half_px)
-        w_color = cv2.warpPerspective(cmap, M_warp, (vis.shape[1], vis.shape[0]))
-        w_mask = cv2.warpPerspective(norm, M_warp, (vis.shape[1], vis.shape[0])) > 20
-        vis[w_mask] = cv2.addWeighted(vis[w_mask], 0.50, w_color[w_mask], 0.50, 0)
 
     cv2.polylines(vis, [np.rint(dst_half_px).astype(np.int32)], True, (0, 235, 255), 2, cv2.LINE_AA)
     if player_det is not None:
