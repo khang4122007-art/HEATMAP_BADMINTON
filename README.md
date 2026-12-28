@@ -24,7 +24,8 @@ flowchart LR
 badminton_heatmap/
 ├── train.py            # Bước 1: Thu thập dữ liệu tự động từ video + Định nghĩa & tự train mạng CNN FootNet
 ├── court_heatmap.py    # Bước 2 & 3a: Tự động bắt vạch trắng/4 góc sân OpenCV + Tạo sân 2D kiểu Pixel + Vẽ Heatmap
-├── main.py             # Bước 3b: Chạy model tự train thống kê 10 phút, xuất heatmap.png & video demo (<2 phút)
+├── main.py             # Bước 3b: Server giao diện Web kéo-thả/cắt video & luồng Heatmap thời gian thực (+ hỗ trợ CLI)
+├── ui.html             # Giao diện trực quan: Trái (Video gốc + Kéo thả & Cắt video) | Phải (Heatmap thời gian thực)
 ├── footnet.pth         # Trọng số mạng CNN đã tự huấn luyện từ đầu (1.8 MB)
 ├── heatmap.png         # Kết quả Heatmap vùng hoạt động thống kê trong 10 phút
 ├── demo.mp4            # Video demo trực quan (< 2 phút)
@@ -135,8 +136,12 @@ pip install -r requirements.txt
 python train.py --video match.mp4 --epochs 40 --output footnet.pth
 ```
 
-### Bước 2 & 3: Chạy thống kê 10 phút xuất `heatmap.png` và video `demo.mp4` (< 2 phút)
+### Bước 2 & 3: Mở giao diện Kéo-Thả, Cắt Video & Xem Heatmap Thời Gian Thực
 ```bash
-python main.py match.mp4 --model footnet.pth --minutes 10 --sample-fps 10 --side near --output heatmap.png --save-demo demo.mp4 --demo-seconds 50
+python main.py
 ```
-*(Mặc định `--side near` chỉ lấy nửa sân người chơi gần camera / nửa sân được quay; có thể đổi `--side far` nếu muốn thống kê nửa sân bên kia lưới, hoặc thêm `--no-show` để chạy ngầm không mở cửa sổ).*
+Trình duyệt sẽ tự động mở giao diện điều khiển trực quan:
+- **Bên trái:** Khung xem **Video gốc** ở trên; bên dưới là ô **Kéo & Thả video** bất kỳ từ máy, thanh **Cắt đoạn video (Bắt đầu – Kết thúc)**, chọn nửa sân (`near` / `far`), nút chạy/tạm dừng, tải video đã cắt / ảnh Heatmap / video Demo và bảng thông số trực tiếp.
+- **Bên phải:** **Heatmap sân người chơi 2D Pixel** cập nhật trực tiếp theo thời gian thực.
+
+*(Nếu muốn chạy nhanh bằng dòng lệnh không mở giao diện Web, thêm cờ `--cli`: `python main.py match.mp4 --cli --minutes 10 --side near`).*
