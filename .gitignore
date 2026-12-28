@@ -2,6 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 .DS_Store
-dataset/
+data/dataset/images/
 _uploaded_*
 trimmed_*.mp4

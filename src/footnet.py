@@ -1,5 +1,5 @@
 import argparse
-import json
+import csv
 import random
 from pathlib import Path
 
@@ -10,7 +10,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 
-from court_heatmap import COURT_L, COURT_W, DST_CORNERS, detect_court_corners
+try:
+    from src.court_heatmap import COURT_L, COURT_W, DST_CORNERS, detect_court_corners
+except ImportError:
+    from court_heatmap import COURT_L, COURT_W, DST_CORNERS, detect_court_corners
 
 IN_W, IN_H, STRIDE = 320, 192, 4
 OUT_W, OUT_H = IN_W // STRIDE, IN_H // STRIDE
@@ -172,15 +175,28 @@ def collect_dataset(video_path, data_dir, max_samples=900):
         picks = np.linspace(0, len(raw_samples) - 1, max_samples, dtype=int)
         raw_samples = [raw_samples[i] for i in picks]
 
-    records = []
-    for i, (frame, boxes) in enumerate(raw_samples):
-        name = f"sample_{i:04d}.jpg"
-        cv2.imwrite(str(img_dir / name), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
-        records.append({"file": name, "width": frame.shape[1], "height": frame.shape[0], "boxes": boxes})
+    csv_path = Path(data_dir) / "labels.csv"
+    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["file", "width", "height", "x1", "y1", "x2", "y2", "foot_x", "foot_y"])
+        for i, (frame, boxes) in enumerate(raw_samples):
+            name = f"sample_{i:04d}.jpg"
+            cv2.imwrite(str(img_dir / name), frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            h_img, w_img = frame.shape[:2]
+            for x1, y1, x2, y2 in boxes:
+                writer.writerow([name, w_img, h_img, x1, y1, x2, y2, round(0.5 * (x1 + x2), 1), y2])
+    print(f"[Data] Đã thu thập {len(raw_samples)} ảnh gán nhãn sạch vào {csv_path}")
 
-    with open(Path(data_dir) / "labels.json", "w", encoding="utf-8") as f:
-        json.dump(records, f, indent=2)
-    print(f"[Data] Đã thu thập {len(records)} ảnh gán nhãn sạch (2 VĐV/ảnh) tại {data_dir}")
+
+def load_labels_csv(csv_path):
+    """Đọc nhãn huấn luyện từ file labels.csv và gom nhóm theo từng ảnh."""
+    grouped = {}
+    with open(csv_path, "r", newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            name = row["file"]
+            rec = grouped.setdefault(name, {"file": name, "width": int(row["width"]), "height": int(row["height"]), "boxes": []})
+            rec["boxes"].append([int(float(row["x1"])), int(float(row["y1"])), int(float(row["x2"])), int(float(row["y2"]))])
+    return list(grouped.values())
 
 
 class FootDataset(Dataset):
@@ -246,8 +262,7 @@ def focal_reg_loss(pred, gt_hm, gt_reg, mask):
 
 def train_footnet(data_dir, model_out="footnet.pth", epochs=35, batch_size=24):
     """Bước 1b: Huấn luyện mạng FootNet từ trọng số ngẫu nhiên (train from scratch)."""
-    with open(Path(data_dir) / "labels.json", "r", encoding="utf-8") as f:
-        records = json.load(f)
+    records = load_labels_csv(Path(data_dir) / "labels.csv")
     random.Random(42).shuffle(records)
     split = int(len(records) * 0.85)
     train_ld = DataLoader(FootDataset(data_dir, records[:split], augment=True), batch_size=batch_size, shuffle=True)
@@ -292,13 +307,13 @@ def train_footnet(data_dir, model_out="footnet.pth", epochs=35, batch_size=24):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Thu thập dữ liệu và tự train mạng CNN FootNet từ đầu.")
-    ap.add_argument("--video", default="match.mp4", help="Video cầu lông dùng để trích xuất dữ liệu")
-    ap.add_argument("--data", default="dataset", help="Thư mục lưu dữ liệu train")
-    ap.add_argument("--output", default="footnet.pth", help="Đường dẫn lưu trọng số model")
+    ap.add_argument("--video", default="data/match.mp4", help="Video cầu lông dùng để trích xuất dữ liệu")
+    ap.add_argument("--data", default="data/dataset", help="Thư mục lưu dữ liệu train")
+    ap.add_argument("--output", default="weights/footnet.pth", help="Đường dẫn lưu trọng số model")
     ap.add_argument("--epochs", type=int, default=35)
     ap.add_argument("--samples", type=int, default=900)
     args = ap.parse_args()
 
-    if not (Path(args.data) / "labels.json").is_file():
+    if not (Path(args.data) / "labels.csv").is_file():
         collect_dataset(args.video, args.data, max_samples=args.samples)
     train_footnet(args.data, args.output, epochs=args.epochs)

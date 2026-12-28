@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 import torch
 
-from court_heatmap import (
+from src.court_heatmap import (
     COURT_L,
     COURT_W,
     DST_CORNERS,
@@ -26,7 +26,7 @@ from court_heatmap import (
     meter_to_pixel,
     render_heatmap,
 )
-from train import IN_H, IN_W, FootNet, decode_footnet
+from src.footnet import IN_H, IN_W, FootNet, decode_footnet
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -130,7 +130,8 @@ class HeatmapEngine:
 
         self.cond = threading.Condition()
         self.seq = 0
-        self.video_path = BASE_DIR / "match.mp4" if (BASE_DIR / "match.mp4").is_file() else None
+        default_vid = BASE_DIR / "data" / "match.mp4"
+        self.video_path = default_vid if default_vid.is_file() else None
         self.filename = "match.mp4" if self.video_path else ""
         self.show_overlay = True
         self.stop_flag = False
@@ -166,10 +167,10 @@ class HeatmapEngine:
         self.stop_flag = False
         self.paused = False
         self.show_overlay = bool(show_overlay)
-        self.worker = threading.Thread(target=self._run, args=(start_sec, end_sec, side, sample_fps), daemon=True)
+        self.worker = threading.Thread(target=self._run, args=(start_sec, end_sec, side, sample_fps, False), daemon=True)
         self.worker.start()
 
-    def _run(self, start_sec, end_sec, side, sample_fps=0):
+    def _run(self, start_sec, end_sec, side, sample_fps=0, save_root_demo=False):
         cap = cv2.VideoCapture(str(self.video_path))
         fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -246,7 +247,7 @@ class HeatmapEngine:
                         pw = max(1, int(round(hm_img.shape[1] * vis_left.shape[0] / hm_img.shape[0])))
                         combo = np.hstack([vis_left, cv2.resize(hm_img, (pw, vis_left.shape[0]), interpolation=cv2.INTER_NEAREST)])
                         if writer is None:
-                            demo_out = str(BASE_DIR / "demo.mp4")
+                            demo_out = str((BASE_DIR / "demo.mp4") if save_root_demo else (Path(tempfile.gettempdir()) / "badminton_live_demo.mp4"))
                             writer = cv2.VideoWriter(demo_out, cv2.VideoWriter_fourcc(*"avc1"), min(30.0, out_fps), (combo.shape[1], combo.shape[0]))
                             if not writer.isOpened():
                                 writer = cv2.VideoWriter(demo_out, cv2.VideoWriter_fourcc(*"mp4v"), min(30.0, out_fps), (combo.shape[1], combo.shape[0]))
@@ -258,7 +259,7 @@ class HeatmapEngine:
         if writer is not None:
             writer.release()
         final_hm = render_heatmap(acc, side)
-        cv2.imwrite(str(BASE_DIR / "heatmap.png"), final_hm)
+        cv2.imwrite(str(BASE_DIR / "data" / "heatmap.png"), final_hm)
         self.notify(state="idle" if self.stop_flag else "done", progress=100.0 if not self.stop_flag else self.payload["progress"], heatmap_b64=encode_jpg_b64(final_hm, 92))
 
 
@@ -324,7 +325,7 @@ class AppHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         route = parsed.path
         if route == "/":
-            return self._send_file(BASE_DIR / "ui.html", "text/html; charset=utf-8")
+            return self._send_file(BASE_DIR / "src" / "ui.html", "text/html; charset=utf-8")
         if route == "/api/info":
             meta = inspect_video(ENGINE.video_path) if ENGINE.video_path else None
             return self._json({
@@ -338,9 +339,10 @@ class AppHandler(BaseHTTPRequestHandler):
         if route == "/api/raw_video" and ENGINE.video_path:
             return self._send_file(ENGINE.video_path, "video/mp4")
         if route == "/api/download/heatmap":
-            return self._send_file(BASE_DIR / "heatmap.png", "image/png", "heatmap.png")
+            return self._send_file(BASE_DIR / "data" / "heatmap.png", "image/png", "heatmap.png")
         if route == "/api/download/demo":
-            return self._send_file(BASE_DIR / "demo.mp4", "video/mp4", "demo.mp4")
+            live_demo = Path(tempfile.gettempdir()) / "badminton_live_demo.mp4"
+            return self._send_file(live_demo if live_demo.is_file() else (BASE_DIR / "demo.mp4"), "video/mp4", "demo.mp4")
         if route == "/api/trim" and ENGINE.video_path:
             qs = urllib.parse.parse_qs(parsed.query)
             s_sec = float(qs.get("start", [0])[0])
@@ -439,7 +441,7 @@ def main():
     global ENGINE
     ap = argparse.ArgumentParser(description="Ứng dụng kéo-thả, cắt video & tạo Heatmap cầu lông thời gian thực.")
     ap.add_argument("video", nargs="?", default=None, help="Đường dẫn video mặc định (tùy chọn)")
-    ap.add_argument("--model", default=str(BASE_DIR / "footnet.pth"), help="Trọng số FootNet tự train")
+    ap.add_argument("--model", default=str(BASE_DIR / "weights" / "footnet.pth"), help="Trọng số FootNet tự train")
     ap.add_argument("--port", type=int, default=8765, help="Cổng giao diện Web cục bộ")
     ap.add_argument("--no-browser", action="store_true", help="Không tự mở trình duyệt khi khởi động")
     ap.add_argument("--cli", action="store_true", help="Chạy chế độ dòng lệnh không giao diện")
@@ -455,8 +457,8 @@ def main():
         ENGINE.filename = Path(args.video).name
 
     if args.cli:
-        ENGINE._run(args.start, args.start + args.minutes * 60.0, args.side, args.sample_fps)
-        print(f"[Done] Đã lưu Heatmap tại {BASE_DIR / 'heatmap.png'} và Demo tại {BASE_DIR / 'demo.mp4'}")
+        ENGINE._run(args.start, args.start + args.minutes * 60.0, args.side, args.sample_fps, save_root_demo=True)
+        print(f"[Done] Đã lưu Heatmap tại {BASE_DIR / 'data' / 'heatmap.png'} và Demo tại {BASE_DIR / 'demo.mp4'}")
         return
 
     port = find_free_port(args.port)
