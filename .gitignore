@@ -3,6 +3,5 @@ __pycache__/
 .venv/
 .DS_Store
 dataset/
-match.mp4
 _uploaded_*
 trimmed_*.mp4

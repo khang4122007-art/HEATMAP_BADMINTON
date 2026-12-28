@@ -136,7 +136,8 @@ class HeatmapEngine:
     def __init__(self, model_path):
         self.device = torch.device("mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model = FootNet().to(self.device)
-        self.model.load_state_dict(torch.load(model_path, map_location=self.device, weights_only=True))
+        state_dict = torch.load(model_path, map_location=self.device, weights_only=True)
+        self.model.load_state_dict({k: v.float() for k, v in state_dict.items()})
         self.model.eval()
 
         self.cond = threading.Condition()
